@@ -32,7 +32,7 @@ VibeGate 将静态项目检查、许可证策略问题与启动运行汇总为�
   <img src="./assets/presentation/architecture-light.svg" width="960" alt="Architecture diagram">
 </picture>
 
-CLI 识别运行时标记并加载 .vibegate.yml；readiness 与 license 扫描器收集问题。启动路径把项目复制到临时目录，有依赖时安装，再用精简环境和超时运行 start 命令；报告取最严重的检查状态。
+CLI 识别运行时标记并加载 .vibegate.yml；readiness 与 license 扫描器收集问题。启动路径把项目复制到临时目录，有依赖时安装，再用精简环境和超时运行 start 命令（声明了 prestart 钩子时交给 npm 先执行，使构建后再启动的应用与全新克隆一致）；报告取最严重的检查状态。
 
 | 组件 | 职责 |
 | --- | --- |

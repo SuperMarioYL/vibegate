@@ -32,7 +32,7 @@ A project may run in a developer’s shell while missing a README, relying on lo
   <img src="./assets/presentation/architecture-light.svg" width="960" alt="Architecture diagram">
 </picture>
 
-The CLI detects runtime markers and loads .vibegate.yml. Readiness and license scanners collect findings. The startup path copies the project to a temporary directory, installs dependencies when present and runs its start command with a reduced environment and timeout. The report takes the worst check status.
+The CLI detects runtime markers and loads .vibegate.yml. Readiness and license scanners collect findings. The startup path copies the project to a temporary directory, installs dependencies when present and runs its start command with a reduced environment and timeout, letting npm run a declared prestart hook first so build-then-serve apps start as they would after a fresh clone. The report takes the worst check status.
 
 | Component | Responsibility |
 | --- | --- |
