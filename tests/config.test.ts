@@ -29,6 +29,24 @@ test('isCopyleft: LGPL licenses are weak, not strong (fix-lgpl-misclassified-str
   assert.equal(isCopyleft(''), null, 'empty license is null');
 });
 
+// fix-spdx-or-expression-false-red: packages may publish an SPDX disjunction.
+// Substring matching read every branch, so the most restrictive one won and
+// '(MIT OR GPL-3.0-or-later)' (jszip's real npm license) was strong copyleft —
+// a false RED even though the redistributor may choose the MIT branch.
+test('isCopyleft: SPDX OR takes the least restrictive branch, AND the most (fix-spdx-or-expression-false-red)', () => {
+  assert.equal(isCopyleft('(MIT OR GPL-3.0-or-later)'), null, 'MIT OR GPL is not copyleft');
+  assert.equal(isCopyleft('MIT OR GPL-3.0'), null, 'MIT OR GPL is not copyleft');
+  assert.equal(isCopyleft('GPL-2.0-only OR LGPL-3.0'), 'weak', 'the least restrictive alternative decides');
+  assert.equal(isCopyleft('GPL-2.0-only OR AGPL-3.0'), 'strong', 'all-strong alternatives stay strong');
+  assert.equal(isCopyleft('MIT AND GPL-3.0'), 'strong', 'AND takes the most restrictive branch');
+  assert.equal(isCopyleft('GPL-2.0-only AND LGPL-3.0'), 'strong', 'AND keeps the strong branch');
+  // the prose version range is not a disjunction — it must stay strong
+  assert.equal(isCopyleft('GNU General Public License v2 or later'), 'strong');
+  // undivided ids keep the plain classification
+  assert.equal(isCopyleft('GPL-3.0'), 'strong');
+  assert.equal(isCopyleft('LGPL-3.0'), 'weak');
+});
+
 // fix-aws-40char-secret-false-positive: the bare 40-char base64-ish AWS-secret
 // pattern matched any standalone 40-char run, and hex is a subset, so 40-hex
 // git commit SHAs / sha1 hashes were flagged severity:fail "hardcoded secret"

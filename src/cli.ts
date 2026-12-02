@@ -7,7 +7,7 @@
 import { Command } from 'commander';
 import { consola } from 'consola';
 import { resolve } from 'node:path';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 import type { Check, VibeGateConfig } from './config.js';
@@ -107,8 +107,24 @@ function mergeCfg(projectPath: string, opts: CommonOpts): Promise<VibeGateConfig
 }
 
 async function emit(projectPath: string, cfg: VibeGateConfig, which: Which): Promise<void> {
-  if (!existsSync(projectPath)) {
+  // fix-file-path-treated-as-project: a path that exists but is a regular FILE
+  // is not a project. Scanning it used to emit "no README / no lockfile / no
+  // .gitignore" and a RED verdict (exit 2), and writeReport then fell back to
+  // ~/vibegate-report.json. No verdict was computed for a project, so the
+  // documented operational-error code (1) applies, as for a missing path.
+  let stats;
+  try {
+    stats = statSync(projectPath);
+  } catch {
+    stats = null;
+  }
+  if (!stats) {
     consola.error(`项目路径不存在: ${projectPath}`);
+    process.exitCode = 1;
+    return;
+  }
+  if (!stats.isDirectory()) {
+    consola.error(`项目路径不是目录（请传入项目根目录）: ${projectPath}`);
     process.exitCode = 1;
     return;
   }

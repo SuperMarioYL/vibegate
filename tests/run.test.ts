@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, writeFile, rm, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runSandbox, startCommand } from '../src/run/sandbox.js';
+import { detectProject } from '../src/report/verdict.js';
 import { DEFAULT_CONFIG, type VibeGateConfig } from '../src/config.js';
 
 const CFG: VibeGateConfig = { ...DEFAULT_CONFIG, writeReport: false };
@@ -156,6 +157,65 @@ test('startCommand: a compound / shell-y start script falls back to npm start', 
   assert.deepEqual(startCommand('node', 'node $APP.js'), npmStart, '$ expansion');
   assert.deepEqual(startCommand('node', undefined), null, 'no start script → null');
   assert.deepEqual(startCommand('bun', 'node app.js'), { cmd: 'bun', args: ['run', 'start'] }, 'bun runtime');
+});
+
+// ─── fix-sandbox-prestart-lifecycle-bypass regression coverage ───────────────
+
+test('startCommand: a declared prestart hook routes through npm start', () => {
+  // npm runs `prestart` before `start`; the direct-node fast path cannot, and
+  // copyProject excludes the build output a prestart hook produces.
+  assert.deepEqual(startCommand('node', 'node dist/app.js', true), { cmd: 'npm', args: ['start'] });
+  assert.deepEqual(startCommand('node', 'node dist/app.js', false), {
+    cmd: 'node',
+    args: ['dist/app.js'],
+  });
+});
+
+test('clean-run runs a build-then-serve app through its prestart hook instead of a false crash', async () => {
+  // fix-sandbox-prestart-lifecycle-bypass, reproduced on v0.10.0: with
+  // {prestart:"node build.js", start:"node dist/app.js"} the fast path ran
+  // `node dist/app.js` before any build (dist/ is excluded from the sandbox
+  // copy), so the check reported a crash while `npm start` in the same dir
+  // exits 0. The sandbox must honour the declared npm lifecycle.
+  const dir = await makeProject(
+    'prestart',
+    {
+      name: 'built-app',
+      version: '1.0.0',
+      scripts: { prestart: 'node build.js', start: 'node dist/app.js' },
+      dependencies: {},
+    },
+    {
+      'build.js':
+        "const fs = require('fs');\nfs.mkdirSync('dist', { recursive: true });\nfs.writeFileSync('dist/app.js', \"console.log('built ok');\\n\");\n",
+    },
+  );
+  await withDir(dir, async () => {
+    const check = await runSandbox(dir, { ...CFG, timeoutMs: 8_000 });
+    assert.equal(check.status, 'pass', 'the prestart hook builds dist/ before start runs');
+    assert.ok(check.findings.some((f) => /succeeded/i.test(f.msg_en)), 'records a success');
+  });
+});
+
+test('runtime detection is shared: an app.json project is mini-program for the report and the sandbox', async () => {
+  // quality-single-runtime-detection: the marker list lives in config.ts and
+  // both detectProject (report) and runSandbox (execution) read it, so the
+  // verdict and the run cannot disagree about which checks ran.
+  const dir = await makeProject(
+    'appjson',
+    { name: 'mini-app', version: '1.0.0', scripts: { start: 'node app.js' }, dependencies: {} },
+    { 'app.json': JSON.stringify({ pages: ['pages/index/index'] }, null, 2) + '\n' },
+  );
+  await withDir(dir, async () => {
+    const project = await detectProject(dir);
+    assert.equal(project.runtime, 'mini-program', 'report classifies app.json as mini-program');
+    const check = await runSandbox(dir, { ...CFG, timeoutMs: 8_000 });
+    assert.equal(check.status, 'warn');
+    assert.ok(
+      check.findings.some((f) => /mini-program runtime/i.test(f.msg_en)),
+      'sandbox takes the same mini-program skip path',
+    );
+  });
 });
 
 test('clean-run runs a compound start script (&&) through the shell so both scripts run', async () => {

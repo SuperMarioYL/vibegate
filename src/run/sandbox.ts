@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { resolve, join } from 'node:path';
 import { execa, type Result } from 'execa';
 import type { Check, Finding, Runtime, VibeGateConfig } from '../config.js';
-import { statusFor, maskSecrets } from '../config.js';
+import { statusFor, maskSecrets, detectRuntime } from '../config.js';
 
 const STDERR_TAIL_LINES = 12;
 const GRACE_MS = 2_000;
@@ -95,9 +95,17 @@ const SHELL_METACHAR_RE = /[|;&<>$`"'()\\]/;
 function startCommand(
   runtime: Runtime,
   startScript: string | undefined,
+  hasPrestart = false,
 ): { cmd: string; args: string[] } | null {
   if (!startScript) return null;
   if (runtime === 'bun') return { cmd: 'bun', args: ['run', 'start'] };
+  // fix-sandbox-prestart-lifecycle-bypass: npm (the documented contract) runs
+  // `prestart` before `start`, and copyProject deliberately excludes build
+  // output (dist/…) so the sandbox models a fresh clone. A build-then-serve
+  // app therefore only starts after its hook has run; the direct-node fast
+  // path cannot run hooks and reported a false "Cannot find module dist/…"
+  // crash. Route through npm whenever a prestart hook is declared.
+  if (hasPrestart) return { cmd: 'npm', args: ['start'] };
   // node runtime: prefer running the start script's node entry directly so a
   // timeout kill reaches the actual process, not a wrapper. BUT only take this
   // fast path when the script is a single node invocation with no shell
@@ -247,8 +255,9 @@ async function runInSandbox(
   const pkg = await readPackageJson(sandboxDir);
   const scripts = (pkg?.['scripts'] as Record<string, unknown> | undefined) ?? {};
   const startScript = typeof scripts['start'] === 'string' ? scripts['start'] : undefined;
+  const prestartScript = typeof scripts['prestart'] === 'string' ? scripts['prestart'].trim() : '';
 
-  const cmd = startCommand(runtime, startScript);
+  const cmd = startCommand(runtime, startScript, prestartScript !== '');
   if (!cmd) {
     await cleanup(sandboxDir);
     return emptyResult({ noStartScript: true });
@@ -305,7 +314,9 @@ async function cleanup(dir: string): Promise<void> {
 /** Run the clean-env sandbox; returns the clean-run Check. */
 export async function runSandbox(projectPath: string, cfg: VibeGateConfig): Promise<Check> {
   const root = resolve(projectPath);
-  const runtime = detectRuntimeForRun(root);
+  // Shared with the report's project.runtime (config.ts) so the two can never
+  // disagree about a project being a node / bun / mini-program app.
+  const runtime = detectRuntime(root).runtime;
   const res = await runInSandbox(root, runtime, cfg);
   const findings: Finding[] = [];
 
@@ -390,24 +401,7 @@ export async function runSandbox(projectPath: string, cfg: VibeGateConfig): Prom
   };
 }
 
-function detectRuntimeForRun(projectPath: string): Runtime {
-  // mirror detectRuntime (verdict.ts) mini-program markers so the sandbox and
-  // the verdict agree — a game.json-only WeChat mini-game is mini-program here
-  // too, not a node project that runs (and warns "no start script").
-  if (
-    existsSync(resolve(projectPath, 'project.config.json')) ||
-    existsSync(resolve(projectPath, 'app.json')) ||
-    existsSync(resolve(projectPath, 'game.json'))
-  ) {
-    return 'mini-program';
-  }
-  if (existsSync(resolve(projectPath, 'bun.lockb')) || existsSync(resolve(projectPath, 'bun.lock'))) {
-    return 'bun';
-  }
-  return 'node';
-}
-
 // re-export startCommand for tests (mirrors readiness.ts's internal-helper
-// re-export pattern) so the shell-metacharacter execution-path decision can be
-// unit-tested without depending on child-process timing.
-export { detectRuntimeForRun, startCommand, cleanup as cleanupSandbox };
+// re-export pattern) so the shell-metacharacter / prestart execution-path
+// decision can be unit-tested without depending on child-process timing.
+export { startCommand, cleanup as cleanupSandbox };

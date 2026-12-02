@@ -58,6 +58,13 @@ or license-clean for all jurisdictions. Always read the findings.
 | weak / file-level copyleft | LGPL, MPL, EPL, CDDL, EUPL | **warn** — keepable, ship attribution + license text |
 | permissive | MIT, ISC, Apache-2.0, BSD, 0BSD | no finding |
 
+SPDX expressions in a package's `license` field are evaluated as written:
+`A OR B` is satisfied by the least restrictive alternative — a dual-licensed
+`MIT OR GPL-3.0-or-later` package is **not** copyleft, because the
+redistributor may take the MIT branch — while `A AND B` takes the most
+restrictive branch, so `MIT AND GPL-3.0` is strong copyleft. The prose form
+`GPL v2 or later` is a version range, not a disjunction, and stays strong.
+
 A project can allowlist a known-accepted copyleft package via
 `.vibegate.yml`:
 

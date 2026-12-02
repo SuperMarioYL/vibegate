@@ -104,6 +104,32 @@ test('an empty path argument exits 1 (an unset CI path variable must not pass)',
   assert.match(r.stderr, /Usage: vibegate/, 'usage text goes to stderr');
 });
 
+// ─── fix-file-path-treated-as-project regression coverage ───────────────────
+
+test('an existing FILE path exits 1 with no verdict (a file is not a project)', async (t) => {
+  // v0.10.0 guarded only with existsSync, so `vibegate <file>` scanned the file
+  // as a project: readiness reported no README / no lockfile / no .gitignore,
+  // the verdict was RED (exit 2), and writeReport fell back to
+  // ~/vibegate-report.json. A path that cannot be disaggregated into a project
+  // produced no verdict, so the operational-error code (1) applies.
+  const dir = await makeFixture(
+    'filepath',
+    { name: 'file-app', version: '0.0.1', private: true, license: 'MIT', scripts: { start: 'node app.js' } },
+    {
+      'app.js': 'console.log("hi");\n',
+      'README.md': 'file app\n',
+      '.gitignore': 'node_modules/\n',
+    },
+  );
+  t.after(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+  const r = runCli(['scan', join(dir, 'app.js'), '--no-json']);
+  assert.equal(r.status, 1, `expected exit 1, got ${r.status}\nstdout: ${r.stdout}`);
+  assert.equal(r.stdout.trim(), '', 'no verdict block is printed for a file path');
+  assert.match(r.stderr, /不是目录/, 'stderr explains the path is not a directory');
+});
+
 // ─── fix-docs-stale-exit-contract regression coverage ────────────────────────
 
 test('no doc surface still claims a RED verdict does not set a failing exit', () => {

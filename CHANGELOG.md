@@ -4,6 +4,53 @@ All notable changes to VibeGate are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/), and this project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.11.0] - 2026-12-03
+
+Fix-led hardening of the shipped checks, found by re-reading the v0.10.0 source
+and reproducing each defect against it: the invocation path, the readiness
+license predicate, the clean-env start path and the copyleft taxonomy could
+each produce a wrong verdict, plus one no-behavior-change cleanup so the report
+and the clean-env run cannot disagree about a project's runtime.
+
+### Fixed
+
+- **`fix-file-path-treated-as-project`** — `emit` (src/cli.ts:110) guarded only
+  with `existsSync`, so any existing path — including a regular file — was
+  scanned as a project. `vibegate <dir>/app.js` reported "no README", "no
+  lockfile", "no .gitignore" and exited `2` (RED) for something that is not a
+  project, and the report writer then fell back to
+  `~/vibegate-report.json`. A path that is missing or not a directory is now the
+  documented operational error (exit `1`) with a clear message; no verdict or
+  report is produced.
+- **`fix-readiness-legacy-licenses-declaration`** — readiness tested only
+  `'license' in pkg` (src/scan/readiness.ts:234), so a manifest declaring npm's
+  legacy `licenses` array — a form the license scan has understood since v0.8.0
+  (`normalizeLicense`) — was told "package.json has no license field declared"
+  (a false YELLOW). Both checks now share `normalizeLicense` as the single
+  definition of "declared"; an empty `license: ""` is no longer counted as a
+  declaration.
+- **`fix-sandbox-prestart-lifecycle-bypass`** — the direct-node fast path
+  (src/run/sandbox.ts:106) bypassed npm's documented lifecycle while the
+  sandbox copy excludes build output, so
+  `{prestart:"node build.js", start:"node dist/app.js"}` reported a "Cannot
+  find module dist/…" crash even though `npm start` in the same directory exits
+  0. A declared `prestart` hook now routes the run through `npm start`; plain
+  single-node scripts keep the direct fast path and its timeout-kill behavior.
+- **`fix-spdx-or-expression-false-red`** — `isCopyleft` matched substrings, so
+  an SPDX disjunction collapsed to its most restrictive branch:
+  `(MIT OR GPL-3.0-or-later)` (jszip's real npm license) was flagged strong
+  copyleft and turned a healthy app RED. `OR` now takes the least restrictive
+  alternative and `AND` the most restrictive; the prose version range
+  `GPL v2 or later` stays strong. Documented in `docs/verdict-rubric.md` §6.
+
+### Quality
+
+- **`quality-single-runtime-detection`** — the mini-program marker list existed
+  twice (`report/verdict.ts` and `run/sandbox.ts`) and had already drifted once
+  over `game.json`. Detection now lives once in `config.ts`; the report and the
+  sandbox read the same function, so they cannot disagree about which checks
+  ran.
+
 ## [0.10.0] - 2026-10-26
 
 Fix-led hardening of the v0.9.0 gate contract: the invocation path can no

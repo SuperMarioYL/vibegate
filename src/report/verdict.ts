@@ -11,13 +11,13 @@ import type { ErrorObject } from 'ajv';
 import type {
   Check,
   ProjectInfo,
-  Runtime,
   VibeGateConfig,
   VerdictReport,
 } from '../config.js';
 import {
   aggregateVerdict,
   DEFAULT_CONFIG,
+  detectRuntime,
   validateVerdictReport,
   VERDICT_REPORT_SCHEMA,
 } from '../config.js';
@@ -25,26 +25,11 @@ import { formatVerdict } from './i18n.js';
 
 // ───────────────────────────── runtime detection ───────────────────────────────
 
-const MINI_PROGRAM_MARKERS = [
-  'project.config.json',
-  'app.json',
-  'game.json',
-];
-
-/** Detect the project runtime from manifest files (mvp_plan §3 step 2). */
-export function detectRuntime(projectPath: string): { runtime: Runtime; modelHint?: string } {
-  // WeChat / 字节 / 支付宝 小程序 marker
-  if (MINI_PROGRAM_MARKERS.some((m) => existsSync(resolve(projectPath, m)))) {
-    return { runtime: 'mini-program' };
-  }
-  if (existsSync(resolve(projectPath, 'bun.lockb')) || existsSync(resolve(projectPath, 'bun.lock'))) {
-    return { runtime: 'bun' };
-  }
-  if (existsSync(resolve(projectPath, 'package.json'))) {
-    return { runtime: 'node' };
-  }
-  return { runtime: 'node' };
-}
+/**
+ * Runtime + model hint for the report. Detection itself is owned by config.ts
+ * so the sandbox cannot classify the same project differently (fix drift).
+ */
+export { detectRuntime };
 
 export async function detectProject(projectPath: string): Promise<ProjectInfo> {
   const { runtime, modelHint } = detectRuntime(projectPath);

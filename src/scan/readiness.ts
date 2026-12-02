@@ -18,6 +18,7 @@ import {
   maskSecrets,
   statusFor,
 } from '../config.js';
+import { normalizeLicense } from './license.js';
 
 const MAX_SECRET_FINDINGS = 12;
 const MAX_CONSOLE_LOG_FINDINGS = 12;
@@ -230,8 +231,13 @@ export async function scanReadiness(
     });
   }
 
-  // 5. license field present in package.json (counts toward readiness + license)
-  if (pkg && !('license' in pkg)) {
+  // 5. license declared in package.json (counts toward readiness + license).
+  // fix-readiness-legacy-licenses-declaration: use the same normalizeLicense the
+  // license scan uses, so the modern `license` field and the legacy `licenses`
+  // array are one concept with one definition — previously `'license' in pkg`
+  // flagged a manifest the license check already understood, and counted an
+  // empty string as declared.
+  if (pkg && !normalizeLicense(pkg['license'] ?? pkg['licenses'])) {
     findings.push({
       severity: 'warn',
       code: 'no-license-field',

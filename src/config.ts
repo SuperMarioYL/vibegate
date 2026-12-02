@@ -215,18 +215,68 @@ export const LOCKFILE_CANDIDATES = [
   'npm-shrinkwrap.json',
 ];
 
-export function isCopyleft(license: string | undefined): 'strong' | 'weak' | null {
-  if (!license) return null;
-  const norm = license.toLowerCase();
-  // fix-lgpl-misclassified-strong-copyleft: check WEAK before STRONG. The bare
-  // 'gpl' entry in COPYLEFT_STRONG is a substring of 'lgpl', so the previous
-  // STRONG-first order made every LGPL license match 'gpl' and return 'strong'
-  // (a false RED) — the LGPL entries in COPYLEFT_WEAK were dead code. Weak
-  // patterns never match AGPL/SSPL/GFDL/GPL ids, so those still fall through to
-  // strong; only LGPL/MPL/EPL/CDDL/EUPL are correctly classified as weak now.
+/**
+ * fix-lgpl-misclassified-strong-copyleft: classify one license id by substring,
+ * checking WEAK before STRONG. The bare 'gpl' entry in COPYLEFT_STRONG is a
+ * substring of 'lgpl', so a STRONG-first order makes every LGPL license match
+ * 'gpl' and return 'strong' (a false RED). Weak patterns never match
+ * AGPL/SSPL/GFDL/GPL ids, so those still fall through to strong; only
+ * LGPL/MPL/EPL/CDDL/EUPL are classified as weak.
+ */
+function classifyLicenseId(norm: string): 'strong' | 'weak' | null {
   if (COPYLEFT_WEAK.some((c) => norm.includes(c))) return 'weak';
   if (COPYLEFT_STRONG.some((c) => norm.includes(c))) return 'strong';
   return null;
+}
+
+export function isCopyleft(license: string | undefined): 'strong' | 'weak' | null {
+  if (!license) return null;
+  // fix-spdx-or-expression-false-red: a package may be offered under several
+  // licenses as an SPDX expression — "(MIT OR GPL-3.0-or-later)" is jszip's
+  // real npm license. Substring matching read every branch, so the most
+  // restrictive one won and a permissive dual license produced a false RED.
+  // With OR the redistributor may pick any branch, so the least restrictive
+  // branch decides; with AND every branch applies, so the most restrictive
+  // decides. The prose form "GPL v2 or later" is a version range, not a
+  // disjunction, so that phrase is stripped before splitting.
+  const norm = license.toLowerCase().replace(/\bor\s+later\b/g, '');
+  const alternatives = norm.split(/\s+or\s+/);
+  if (alternatives.length > 1) {
+    const kinds = alternatives.map(classifyLicenseId);
+    if (kinds.includes(null)) return null;
+    if (kinds.includes('weak')) return 'weak';
+    return 'strong';
+  }
+  const conjuncts = norm.split(/\s+and\s+/);
+  if (conjuncts.length > 1) {
+    const kinds = conjuncts.map(classifyLicenseId);
+    if (kinds.includes('strong')) return 'strong';
+    if (kinds.includes('weak')) return 'weak';
+    return null;
+  }
+  return classifyLicenseId(norm);
+}
+
+// ───────────────────────────── runtime detection ─────────────────────────────
+
+/** Manifest files that identify a WeChat / ByteDance / Alipay mini-program. */
+export const MINI_PROGRAM_MARKERS = ['project.config.json', 'app.json', 'game.json'];
+
+/**
+ * Detect the project runtime from manifest files (mvp_plan §3 step 2). Single
+ * owner for the VerdictReport's project.runtime (report/verdict.ts) and the
+ * clean-env sandbox's run-or-skip decision (run/sandbox.ts): the two copies of
+ * this marker list already drifted once (game.json), which made the report and
+ * the run disagree about which checks ran.
+ */
+export function detectRuntime(projectPath: string): { runtime: Runtime; modelHint?: string } {
+  if (MINI_PROGRAM_MARKERS.some((m) => existsSync(resolve(projectPath, m)))) {
+    return { runtime: 'mini-program' };
+  }
+  if (existsSync(resolve(projectPath, 'bun.lockb')) || existsSync(resolve(projectPath, 'bun.lock'))) {
+    return { runtime: 'bun' };
+  }
+  return { runtime: 'node' };
 }
 
 // ───────────────────────────── optional .vibegate.yml ─────────────────────────

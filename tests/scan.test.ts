@@ -143,6 +143,36 @@ test('license scan flags a legacy `license` single-object GPL devDep (not a fals
   }
 });
 
+test('license scan does not flag a dual-licensed `(MIT OR GPL-3.0-or-later)` dep as strong copyleft', async () => {
+  // fix-spdx-or-expression-false-red end-to-end: jszip publishes exactly this
+  // SPDX expression. On v0.10.0 the substring classifier returned 'strong', so
+  // a healthy app using jszip got a RED "shipping requires open-sourcing the
+  // whole app" finding even though the redistributor may choose MIT.
+  const dir = await makeGitProject('dual', {
+    'package.json': JSON.stringify(
+      { name: 'dual-app', version: '1.0.0', license: 'MIT', dependencies: { jszip: '^3.10.1' } },
+      null,
+      2,
+    ),
+    'README.md': '# dual\n',
+    'node_modules/jszip/package.json': JSON.stringify(
+      { name: 'jszip', version: '3.10.1', license: '(MIT OR GPL-3.0-or-later)' },
+      null,
+      2,
+    ),
+  });
+  try {
+    const check = await scanLicense(dir, DEFAULT_CONFIG);
+    assert.equal(check.status, 'pass', 'a permissive dual license must not fail the license check');
+    assert.ok(
+      !check.findings.some((f) => /copyleft/i.test(f.msg_en)),
+      'no copyleft finding for MIT OR GPL',
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('detectProject classifies the fixture as a node runtime', async () => {
   const project = await detectProject(FIXTURE);
   assert.equal(project.runtime, 'node');
@@ -215,6 +245,55 @@ test('node_modules genuinely tracked fails as committed', async () => {
     assert.match(nm!.msg_en, /committed/i, 'message says "committed"');
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ─── fix-readiness-legacy-licenses-declaration regression coverage ────────────
+
+test('readiness accepts the legacy `licenses` array as a license declaration', async () => {
+  // The license scan (normalizeLicense, v0.8.0) understands npm's legacy
+  // `licenses` array; readiness used `'license' in pkg` and told the same
+  // manifest it had "no license field declared" — a false YELLOW on a
+  // license-declared project, from a second definition of the same concept.
+  const dir = await makeGitProject('legacydecl', {
+    'package.json': JSON.stringify(
+      { name: 'legacy-declared', version: '1.0.0', licenses: [{ type: 'MIT', url: 'http://x' }] },
+      null,
+      2,
+    ),
+    'README.md': '# legacy declared\n',
+    '.gitignore': 'node_modules/\n',
+  });
+  try {
+    const check = await scanReadiness(dir, DEFAULT_CONFIG);
+    assert.ok(
+      !check.findings.some((f) => f.code === 'no-license-field'),
+      'legacy licenses[] counts as a license declaration',
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('readiness still warns when the license declaration is absent or empty', async () => {
+  for (const [label, pkg] of [
+    ['absent', { name: 'no-license', version: '1.0.0' }],
+    ['empty', { name: 'empty-license', version: '1.0.0', license: '' }],
+  ] as const) {
+    const dir = await makeGitProject(`nodecl-${label}`, {
+      'package.json': JSON.stringify(pkg, null, 2),
+      'README.md': '# x\n',
+      '.gitignore': 'node_modules/\n',
+    });
+    try {
+      const check = await scanReadiness(dir, DEFAULT_CONFIG);
+      assert.ok(
+        check.findings.some((f) => f.code === 'no-license-field'),
+        `${label} license still warns no-license-field`,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }
 });
 
